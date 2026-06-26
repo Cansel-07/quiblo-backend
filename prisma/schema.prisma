@@ -1,0 +1,24 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model Product {
+  id            String  @id @default(auto()) @map("_id") @db.ObjectId
+  title         String
+  price         Float
+  stock         Int     @default(10)
+  stripePriceId String?
+}
+
+model Order {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  userEmail   String
+  totalAmount Float
+  status      String   @default("Completed")
+  createdAt   DateTime @default(now())
+}
