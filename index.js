@@ -24,48 +24,70 @@ app.post('/webhook', express.raw({ type: 'application/json' }), async (request, 
     console.log('✅ Successful payment captured! Session ID:', session.id);
 
     const customerEmail = session.customer_details?.email || session.receipt_email || 'test@user.com';
-    const metadata = session.metadata; 
 
     try {
+
+      const lineItems = await stripe.checkout.sessions.listLineItems(session.id);
+      console.log(`📦 Retrieved ${lineItems.data.length} items from the purchase session.`);
 
       const newOrder = await prisma.order.create({
         data: {
           userEmail: customerEmail,
-          totalAmount: session.amount_total / 100, 
+          totalAmount: session.amount_total / 100,
           status: "Completed"
         }
       });
-      console.log('📦 Order saved to database. ID:', newOrder.id);
+      console.log('📋 Order history saved to database. ID:', newOrder.id);
 
-      if (metadata && metadata.productId) {
-        await prisma.product.update({
-          where: { id: metadata.productId },
-          data: { stock: { decrement: 1 } } 
-        });
-        console.log(`📉 Product (${metadata.productId}) stock updated.`);
+      for (const item of lineItems.data) {
+
+        const stripeProductId = item.price?.product; 
+        const quantityPurchased = item.quantity || 1;
+
+        if (stripeProductId) {
+
+          const targetProduct = await prisma.product.findFirst({
+            where: { stripePriceId: stripeProductId }
+          });
+
+          if (targetProduct) {
+            await prisma.product.update({
+              where: { id: targetProduct.id },
+              data: { stock: { decrement: quantityPurchased } }
+            });
+            console.log(`📉 Decremented stock for product ${targetProduct.title} by ${quantityPurchased}.`);
+          }
+        }
       }
 
+      let emailItemsHtml = lineItems.data.map(item => `
+        <li>${item.description} x ${item.quantity} - $${item.amount_total / 100}</li>
+      `).join('');
+
       await resend.emails.send({
-        from: 'onboarding@resend.dev', // Default testing email from Resend
+        from: 'onboarding@resend.dev',
         to: customerEmail,
-        subject: 'Order Confirmed! - Quiblo',
+        subject: 'Your Quiblo Order Receipt',
         html: `
-          <h1>Thank you! Your payment was successful.</h1>
+          <h1>Thank you for your purchase!</h1>
           <p>Order ID: <strong>${newOrder.id}</strong></p>
-          <p>Amount Paid: <strong>$${session.amount_total / 100}</strong></p>
-          <p>Your order will be shipped shortly.</p>
+          <h3>Items Purchased:</h3>
+          <ul>${emailItemsHtml}</ul>
+          <p>Total Amount Paid: <strong>$${session.amount_total / 100}</strong></p>
+          <p>We are preparing your package for shipment.</p>
         `
       });
-      console.log('📧 Confirmation email sent to the customer!');
+      console.log('📧 Advanced confirmation email sent to the customer!');
 
     } catch (error) {
-      console.error("❌ Error during database or email operations:", error);
+      console.error("❌ Error during advanced webhook operations:", error);
     }
   }
+
   response.send();
 });
 
 const PORT = process.env.PORT || 4000;
 app.listen(PORT, () => {
-  console.log(`🚀 Server is running on port ${PORT} and listening for payments...`);
+  console.log(`🚀 Server (Part 2) is running on port ${PORT} and listening for payments...`);
 });
